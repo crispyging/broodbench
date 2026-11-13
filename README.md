@@ -44,9 +44,34 @@ Open WebUI can apply model presets, system prompts, filters or pipelines. Result
 
 Choose **OpenAI compatible**, enter `http://host:port/v1`, optionally supply its API key, discover models and register them. Network access is from the Docker container, so `localhost` means the container itself; use the server's private IP. This app does not load, unload or change model configurations.
 
+### Model context limits
+
+Discovery preserves the serving engine's advertised context limit (for example vLLM's `max_model_len`) rather than substituting a universal 32K limit. The registry distinguishes the effective benchmark limit from the latest engine-reported value. Missing metadata is labeled unknown/default, not presented as a measured engine limit.
+
+Use **Models & providers → Edit context** to save a manual override, refresh engine metadata, or switch back to the engine value. Refresh preserves a manual override. Registry edits affect future benchmark validation only: they do not reconfigure the engine and do not rewrite historical run configurations. A manual value above the engine's actual capacity cannot make that engine accept a larger request.
+
 ### OpenRouter
 
 Choose **OpenRouter**, enter your key in the password field and discover its model catalog. The destination is fixed to `https://openrouter.ai/api/v1`. Keys are encrypted at rest using a key in the data volume; protect backups of that volume as secrets. The app never retrieves keys from another application. Paid runs require explicit consent and finite call/cost budgets. Cost labels must distinguish provider-reported spend from estimates. Unknown cost is not free. OpenRouter may route to changing underlying providers; record/pin routing where reproducibility requires it.
+
+## Context scheduling
+
+The normal launch workflow uses **Category sweep**: each test family receives a small, deterministic spread of short, intermediate and long attempts. It does not run every case at every length or pad every case to a global maximum. Smoke schedules 3 attempts per family, Core 4, and Extended 6; only one attempt per family targets the long end. The registered model context is a ceiling, with output/tool headroom reserved; comparisons use the smallest selected model limit so the workload is paired. An optional lower ceiling limits the sweep rather than assigning that length to all tests.
+
+Preview the actual family/context distribution, total attempts and prompt budget before starting. Plans are snapshotted with the run. **Fixed contexts (advanced)** retains the old explicit-band stress-test behavior; historical runs keep their original configuration and scores.
+
+For compatible local servers, category-sweep requests use the serving tokenizer before generation. Only generated archived distractor records may be reduced to fit; task facts, instructions and tool history must never be truncated. Actual submitted prompts and admission metadata are retained. Without a compatible tokenizer, the requested band remains approximate and conservative byte-based admission guards the model limit.
+
+Long category-sweep cases get an automatic prefill allowance on top of the per-call timeout: `timeout + (context − 8,192) ÷ 400` seconds, capped at 30 minutes. 400 tok/s is deliberately below typical local prefill so slow-but-working engines are not recorded as failures. The effective timeout is stored per call. Fixed-context mode keeps the exact operator timeout. Timeouts are reported as request timeouts, not model answers.
+
+## Load tests (concurrency and PR smoke)
+
+Two load benchmarks run outside the quality suites and grade nothing. Both accept private OpenAI-compatible/OpenWebUI endpoints only (OpenRouter is refused), and both put a unique leading nonce on every request so prefix caching cannot share KV across requests, waves or context bands.
+
+- **Concurrency test** — one context band and a list of in-flight levels (1–64). For each level, a prefill probe wave of N simultaneous `max_tokens=1` requests, then `requests_per_level` generation requests with at most N in flight.
+- **PR smoke test** — a fixed matrix for comparing engine builds such as vLLM fork PRs: concurrency 1 and 8 up to 16K context (2K/4K/8K/16K) and concurrency 1 and 4 up to 128K (32K/64K/128K). That is 14 (context, concurrency) pairs and 275 requests per model at the default 16 requests per level. The matrix is fixed so every build produces rows that line up for comparison. `context_cap` clamps every band for models whose registered limit cannot hold the 128K row; clamped rows keep both the used and the requested band. The plan is snapshotted with the run.
+
+Aggregate output tok/s = completion tokens ÷ wave wall time. Per-request decode is a client stream estimate; server prefill/decode rates come from vLLM `/metrics` counter deltas only when the endpoint is idle at both boundaries and the completed-request count plus token usage match exactly, otherwise they are unavailable with a stated reason. Long bands get the same prefill allowance as category sweeps (`timeout + (context − 8,192) ÷ 400` seconds, capped at 1,800 s) and the effective timeout is stored per level. CSV export gives one row per (context, concurrency) level.
 
 ## Running comparisons
 
@@ -64,8 +89,21 @@ The custom task engine covers synthetic operational questions and bounded tool w
 - Memory tests exercise in-context recall and state updates. This version is not a general cross-session memory-system benchmark.
 - Generated case instances share scenario templates; report template-family counts as well as sample counts. Variants are not independent task families.
 - No arbitrary model-generated code or shell commands execute. Real repository repair, browser operation and external benchmark adapters are future tracks, not existing capabilities.
-- HTTP timings measure request/task latency; do not call them engine prefill or decode throughput. Missing provider usage remains unknown.
+- Task wall time is not engine throughput. New runs store individual streamed-call latency, time to first generated delta, actual provider input/output/cache token counts and finish state. True prefill/decode rates use explicit server timings when supplied; streaming decode estimates are separately labeled and can be affected by chunk batching. A single output chunk is insufficient for a decode estimate. Missing measurements and all historical unrecorded timings stay unknown; TTFT is never presented as pure prefill.
+- The Suite guide documents each actual family, purpose, grader and limitations; evidence and comparison views break results down by family and requested context. Errors remain in the attempt denominator. These custom families are not HumanEval or the reference channel's agent tests.
 - This release is an experimental evaluation instrument, not a certified public leaderboard. Inspect case evidence and validate graders before drawing quant-equivalence conclusions. A small score gap is not statistical equivalence.
+
+## Inspecting individual tests and failures
+
+Open a run's evidence, or select a test family in its comparison breakdown, to inspect individual attempts. Keep model, requested context, repeat and original verdict attached to every case. Expected output and actual output are shown separately; tool traces retain ordered inputs and outcomes. Full prompts and raw evidence remain available in expandable sections.
+
+Failure explanations are derived from recorded evidence using fixed rules, not a model-generated diagnosis. A strict literal mismatch is not proof of a reasoning error or a semantic-equivalence judgment. A correct recorded final tool state does not erase missing readback, a protected-action attempt, truncation or a harness rejection. Historical generic exceptions may not identify a rejected action; those gaps must be labeled unknown. New records retain bounded error details and explicitly rejected tool attempts without marking them executed. Inspection does not regrade or rewrite stored results.
+
+## AI settings smoke test
+
+In **New run**, select one registered private/local model, describe the goal, and choose **AI proposes settings**. This makes one inference call (up to 1,024 output tokens; 60-second limit), not a benchmark campaign. The server checks strict JSON and fixed policy limits. Invalid answers are shown as failures rather than silently repaired. Paid/public endpoints are not supported for proposals.
+
+Review the rationale, checks and raw answer. **Apply proposal** fills the form only; **Start run** remains a separate action. The model never changes the graders, provider secrets, spending authorization or serving configuration. This tests instruction-following/configuration generation, not whether a model can independently design a statistically sound benchmark.
 
 ## Persistence, backup and rollback
 

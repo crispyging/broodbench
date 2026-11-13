@@ -68,4 +68,16 @@ class ProviderService:
         headers={'Authorization':'Bearer '+self.fernet.decrypt(p['secret']).decode()} if p['secret'] else {}
         async with httpx.AsyncClient(timeout=15,follow_redirects=False,trust_env=False) as c:
             r=await c.get(p['base_url']+'/models',headers=headers); r.raise_for_status(); j=r.json()
-        raw=j.get('data',j.get('models',[])); return {'models':[{'id':m['id'],'name':m.get('name',m['id'])} for m in raw]}
+        raw=j.get('data',j.get('models',[])); models=[]
+        for m in raw:
+            if not isinstance(m,dict) or not isinstance(m.get('id'),str): continue
+            limit=None; field=None
+            for candidate in ('max_model_len','context_length'):
+                value=m.get(candidate)
+                if isinstance(value,int) and not isinstance(value,bool) and 1<=value<=1048576:
+                    limit=value; field=candidate; break
+            row={'id':m['id'],'name':m.get('name',m['id']),'context_limit':limit,'context_source':'engine' if limit else 'unknown','context_field':field}
+            if isinstance(m.get('max_model_len'),int) and not isinstance(m.get('max_model_len'),bool) and 1<=m['max_model_len']<=1048576:
+                row['max_model_len']=m['max_model_len']
+            models.append(row)
+        return {'models':models}

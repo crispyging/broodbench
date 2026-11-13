@@ -21,11 +21,16 @@ def test_dashboard_launch_fields_and_single_point_chart():
         page = browser.new_page(viewport={'width':1440,'height':1000})
         errors=[]
         page.on('pageerror',lambda e:errors.append(str(e)))
+        run['summary'][0]['performance'] = dict(decode_tps=12.5,prefill_tps=None,ttft_s=0.2,calls=1,measured_decode_calls=1,measured_prefill_calls=0,sources={'decode':['client_observed_estimate'],'prefill':[]})
+        run['summary'][0]['by_family'] = [dict(family='exact-recall',passed=1,failed=0,errors=0,total=1,accuracy=1)]
+        run['summary'][0]['by_context'][0].update(passed=1,failed=0,errors=0)
         def api(route):
             path=route.request.url.split('/api/',1)[1]
             if route.request.method=='POST' and path=='runs':
                 captured.append(route.request.post_data_json)
                 data=run
+            elif path=='runs/r1':
+                data={**run,'results':[]}
             else:
                 data={'health':{'status':'ok','version':'test'},'providers':[dict(id='p1',name='Fixture endpoint',kind='openai',base_url='http://example.test/v1',key_set=False)],'models':[model],'runs':[run],'suites':[dict(id='smoke',name='Smoke',cases=1,tracks=['recall'])],'tracks':[]}.get(path,{})
             route.fulfill(status=200,content_type='application/json',body=json.dumps(data))
@@ -36,6 +41,7 @@ def test_dashboard_launch_fields_and_single_point_chart():
         assert page.locator('main').bounding_box()['width']>1000
         assert page.locator('#toast').evaluate('(e)=>getComputedStyle(e).position')=='fixed'
         page.click('#launch')
+        page.select_option('#context-mode','fixed')
         page.check('#launch-dialog .model-list input')
         page.get_by_role('button',name='Start run',exact=True).click()
         page.wait_for_timeout(300)
@@ -44,8 +50,20 @@ def test_dashboard_launch_fields_and_single_point_chart():
         assert captured[0]['timeout_s']==120
         assert captured[0]['max_calls']==100
         assert captured[0]['max_cost_usd']==1
+        page.click('[data-detail="r1"]')
+        page.wait_for_selector('#detail-dialog[open]')
+        assert '12.50 tok/s' in page.locator('#detail-body').inner_text()
+        page.locator('#detail-body .breakdown-fold summary').click()
+        assert 'exact-recall' in page.locator('#detail-body').inner_text()
+        page.click('#close-detail')
         page.click('[data-view="compare"]')
         page.select_option('main select','r1')
+        table=page.locator('section.card').filter(has=page.get_by_role('heading',name='Verified outcomes',exact=True)).locator('table')
+        cells=table.locator('tbody tr').first.locator('td').all_text_contents()
+        assert cells[5]=='12.50', cells
+        assert cells[6]=='Not reported', cells
+        assert cells[7]=='0.200', cells
+        assert cells[8]=='15', cells
         circles=page.locator('svg circle').evaluate_all('(els)=>els.map(e=>[e.getAttribute("cx"),e.getAttribute("cy")])')
         assert circles and all('NaN' not in str(x) and 'Infinity' not in str(x) for x in circles), circles
         page.click('[data-view="models"]')

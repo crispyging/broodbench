@@ -72,6 +72,8 @@ def test_real_http_runner_executes_tools_and_populates_evidence(tmp_path,local_s
     assert (summary['passed'],summary['failed'],summary['errors'],summary['total'])==(4,0,0,4)
     assert summary['by_track']['agent']['passed']==2
     assert summary['tokens']>0
+    assert 'by_family_context' in summary
+    assert any(x['family']=='agent-readback' and x['total']==2 for x in summary['by_family_context'])
 
 
 def test_call_limit_stops_campaign_and_keeps_results(tmp_path,local_server,monkeypatch):
