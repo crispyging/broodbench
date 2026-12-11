@@ -69,6 +69,7 @@ class ConcurrencyMixin:
                        'generation': 'Per level: requests_per_level requests with at most N in flight. output_tps = completion tokens / wave wall seconds. decode_tps = per-request stream speed (client estimate); server_decode_tps = vLLM per-request decode time when attributable.',
                        'prefill_tps': 'Per-request prefill rate under load from vLLM counter deltas; only when the endpoint is idle at both boundaries and request/token counts match exactly.',
                        'input_tps': 'Prompt tokens / generation wall seconds. Not prefill throughput.',
+                       'output_length': 'Short output caps (e.g. 256) make each generation wave finish inside its own ramp-up: the wave wall is dominated by wave start/stop and queueing, so output_tps overstates sustained aggregate throughput and never exercises KV pressure. Use output caps of at least ~4K tokens (fixed output length on) so each wave lasts well beyond its ramp-up, or increase requests per level.',
                        'prompts': 'Unique leading nonce per request so prefix caching cannot share KV; cached tokens are recorded.'})
         with self.s.connect() as c:
             c.execute('insert into runs(id,name,status,created_at,config,progress_total) values(?,?,?,?,?,?)', (rid, cfg['name'], 'queued', created_at, json.dumps(cfg), per_model * len(models)))

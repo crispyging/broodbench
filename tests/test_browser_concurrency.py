@@ -83,7 +83,33 @@ def test_concurrency_launch_report_rerun_and_layout():
                                 'requests_per_level': 8, 'context_sizes': [4096], 'max_tokens': 128, 'timeout_s': 200,
                                 'max_calls': 31, 'temperature': 0, 'seed': 42, 'repeats': 1, 'max_cost_usd': 0,
                                 'allow_paid': False, 'fixed_output_length': True}]
+            # Length presets: fresh dialog defaults, dropdown pick fills the exact
+            # value, short waves are flagged, and the dropdown tracks manual input.
+            page.evaluate("localStorage.removeItem('broodbench.concurrency.v1')")
+            page.click('#launch-concurrency')
+            dlg = page.locator('#concurrency-dialog')
+            assert dlg.locator('#conc-context').input_value() == '8192'
+            assert dlg.locator('#conc-max-tokens').input_value() == '4096'
+            assert dlg.locator('#conc-requests').input_value() == '32'
+            assert dlg.locator('#conc-context-preset').input_value() == '8192'
+            assert dlg.locator('#conc-max-tokens-preset').input_value() == '4096'
+            dlg.locator('#conc-max-tokens-preset').select_option('16384')
+            assert dlg.locator('#conc-max-tokens').input_value() == '16384'
+            dlg.locator('#conc-context-preset').select_option('32768')
+            assert dlg.locator('#conc-context').input_value() == '32768'
+            dlg.locator('#conc-requests').fill('8')
+            dlg.locator('#conc-context').fill('2048')
+            dlg.locator('#conc-max-tokens').fill('256')
+            page.wait_for_timeout(100)
+            assert 'ramp-up dominates' in dlg.locator('#conc-preview').inner_text()
+            assert dlg.locator('#conc-context-preset').input_value() == '2048'
+            assert dlg.locator('#conc-max-tokens-preset').input_value() == 'custom'
+            dlg.locator('#conc-max-tokens').fill('16384')
+            assert 'ramp-up dominates' not in dlg.locator('#conc-preview').inner_text()
+            assert dlg.locator('#conc-max-tokens-preset').input_value() == '16384'
+            dlg.locator('#conc-close').click()
             # Invalid levels are rejected client-side, nothing posted.
+            page.evaluate("localStorage.removeItem('broodbench.concurrency.v1')")
             page.click('#launch-concurrency')
             dlg = page.locator('#concurrency-dialog')
             dlg.locator('#conc-levels').fill('1,128')
