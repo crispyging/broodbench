@@ -13,6 +13,19 @@ from pr_smoke_runner import PrSmokeMixin
 # Fixed mode keeps the operator's exact timeout for backward-compatible stress tests.
 PREFILL_ALLOWANCE_TPS=400
 MAX_CASE_TIMEOUT_S=1800
+THINKING_MODES=('default','off','on','low','medium','high','xhigh')
+
+
+def thinking_payload(mode):
+    mode=mode or 'default'
+    if mode=='default': return {}
+    if mode=='off': return {'chat_template_kwargs':{'enable_thinking':False}}
+    if mode=='on': return {'chat_template_kwargs':{'enable_thinking':True}}
+    if mode=='low': return {'reasoning_effort':'low','chat_template_kwargs':{'enable_thinking':True,'reasoning_effort':'low'}}
+    if mode=='medium': return {'reasoning_effort':'medium','chat_template_kwargs':{'enable_thinking':True}}
+    if mode=='high': return {'reasoning_effort':'high','chat_template_kwargs':{'enable_thinking':True,'reasoning_effort':'high'}}
+    if mode=='xhigh': return {'chat_template_kwargs':{'enable_thinking':True,'reasoning_effort':'xhigh'}}
+    raise ValueError('Invalid thinking_mode')
 
 
 def case_timeout(cfg,context_size):
@@ -39,11 +52,13 @@ class Runner(ConcurrencyMixin, PrSmokeMixin):
         if d.get('benchmark_type','quality')=='pr_smoke': return self._create_pr_smoke(d)
         if d.get('benchmark_type','quality')!='quality': raise ValueError('Unknown benchmark_type')
         d={k:v for k,v in d.items() if k!='benchmark_type'}
-        allowed={'name','model_ids','suite','seed','repeats','context_sizes','context_mode','context_cap','context_plan_version','temperature','max_tokens','timeout_s','tracks','allow_paid','max_calls','max_cost_usd','case_concurrency'}
+        allowed={'name','model_ids','suite','seed','repeats','context_sizes','context_mode','context_cap','context_plan_version','temperature','max_tokens','timeout_s','tracks','allow_paid','max_calls','max_cost_usd','case_concurrency','thinking_mode'}
         if set(d)-allowed: raise ValueError('Unknown run fields')
         rid=uuid.uuid4().hex; created_at=time.time()
-        cfg={'name':'Run','model_ids':None,'suite':'smoke','seed':42,'repeats':1,'context_sizes':[4096],'context_mode':'fixed','context_cap':None,'temperature':0.0,'max_tokens':1024,'timeout_s':120,'tracks':None,'allow_paid':False,'max_calls':100,'max_cost_usd':1.0,'case_concurrency':1}
+        cfg={'name':'Run','model_ids':None,'suite':'smoke','seed':42,'repeats':1,'context_sizes':[4096],'context_mode':'fixed','context_cap':None,'temperature':0.0,'max_tokens':1024,'timeout_s':120,'tracks':None,'allow_paid':False,'max_calls':100,'max_cost_usd':1.0,'case_concurrency':1,'thinking_mode':'default'}
         cfg.update(d)
+        if cfg.get('thinking_mode') is None: cfg['thinking_mode']='default'
+        if not isinstance(cfg['thinking_mode'],str) or cfg['thinking_mode'] not in THINKING_MODES: raise ValueError('Invalid thinking_mode')
         integer=lambda v,lo,hi: isinstance(v,int) and not isinstance(v,bool) and lo<=v<=hi
         number=lambda v,lo,hi: isinstance(v,(int,float)) and not isinstance(v,bool) and lo<=v<=hi
         if not isinstance(cfg['model_ids'],list) or not cfg['model_ids'] or len(cfg['model_ids'])>32 or any(not isinstance(x,str) or not x for x in cfg['model_ids']) or len(set(cfg['model_ids']))!=len(cfg['model_ids']): raise ValueError('Invalid model_ids')
@@ -87,7 +102,8 @@ class Runner(ConcurrencyMixin, PrSmokeMixin):
         if not isinstance(cfg['name'],str): raise ValueError('Invalid run name')
         if cfg['name'].strip().lower() in generic_names:
             stamp=time.strftime('%Y%m%dT%H%M%SZ',time.gmtime(created_at))
-            cfg['name']=f"{' + '.join(m['name'] for m in models)} | {cfg['suite']} | ctx {','.join(map(str,cfg['context_sizes']))} | {stamp} | {rid[:8]}"[:120]
+            t_tag=f" | think {cfg['thinking_mode']}" if cfg.get('thinking_mode','default')!='default' else ''
+            cfg['name']=f"{' + '.join(m['name'] for m in models)} | {cfg['suite']} | ctx {','.join(map(str,cfg['context_sizes']))}{t_tag} | {stamp} | {rid[:8]}"[:120]
         elif len(cfg['name'])>120: raise ValueError('Invalid run name')
         if not small_cases: raise ValueError('No cases selected')
         cases=generate_planned_cases(plan,cfg['seed']) if plan else generate_cases(cfg['suite'],cfg['seed'],cfg['context_sizes'],cfg['tracks'])
@@ -133,6 +149,7 @@ class Runner(ConcurrencyMixin, PrSmokeMixin):
             target=cfg.get('_case_context_size') or cfg.get('context_plan',{}).get('ceiling') or model['context_limit']
             messages,admission=await prepare_messages(p,model,self.p,messages,cfg['max_tokens'],target,tools)
         payload={'model':model['model_id'],'messages':messages,'temperature':cfg['temperature'],'max_tokens':cfg['max_tokens'],'stream':True,'stream_options':{'include_usage':True}}
+        payload.update(thinking_payload(cfg.get('thinking_mode','default')))
         payload.update(cfg.get('_extra_payload') or {})
         if tools: payload.update(tools=tools,tool_choice='auto')
         import metrics_capture
