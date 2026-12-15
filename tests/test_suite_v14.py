@@ -22,8 +22,9 @@ def test_historical_suites_are_byte_for_byte_unchanged():
     assert digest('1.3') == '2dd6af2b7627dff38a6f2825f2cdb13dab0e5cfa1b56ec20a826f2e59305f017'
 
 
-def test_default_suite_is_14():
-    assert SUITE_VERSION == '1.4' and catalog()['suite_version'] == '1.4'
+def test_suite_14_generation_and_catalog_are_frozen():
+    # Captured before suite 1.5 was added; 1.4 history must regenerate identically.
+    assert digest('1.4') == '1afe1681057d8e43b71a046ea88ed12d973d0a81c622e39178ffde938d3d4476'
 
 
 def cases(family, size=4096, suite='core'):

@@ -1,6 +1,6 @@
 import asyncio, copy, json, os, threading, time, uuid
 import httpx
-from tasks import generate_cases, evaluate, tool_definitions, execute_tool, SUITE_VERSION
+from tasks import generate_cases, evaluate, tool_definitions, execute_tool, SUITE_VERSION, V14_GENERATION
 from tasks import generate_planned_cases
 from context_planner import build_plan
 import telemetry
@@ -14,6 +14,24 @@ from pr_smoke_runner import PrSmokeMixin
 PREFILL_ALLOWANCE_TPS=400
 MAX_CASE_TIMEOUT_S=1800
 THINKING_MODES=('default','off','on','low','medium','high','xhigh')
+# Reasoning tokens count against max_tokens. A 1024 cap let a model spend the whole budget
+# thinking and return nothing, which was scored as a truncation/failure rather than an answer.
+# Floors apply only when the operator explicitly enables reasoning; every raise is recorded.
+THINKING_MIN_MAX_TOKENS={'on':4096,'low':4096,'medium':4096,'high':8192,'xhigh':8192}
+# The output floor must fit inside the per-call timeout at a modest ~40 tok/s decode.
+THINKING_MIN_TIMEOUT_S={'on':180,'low':180,'medium':180,'high':300,'xhigh':300}
+
+
+def apply_thinking_floors(cfg):
+    """Raise max_tokens/timeout_s to the reasoning-mode floor; returns the recorded adjustments."""
+    mode=cfg.get('thinking_mode') or 'default'; out=[]
+    for field,floors,why in (('max_tokens',THINKING_MIN_MAX_TOKENS,'reasoning tokens count against the output cap'),
+                             ('timeout_s',THINKING_MIN_TIMEOUT_S,'the raised output cap must fit inside the per-call timeout')):
+        floor=floors.get(mode)
+        if floor is not None and cfg[field]<floor:
+            out.append({'field':field,'requested':cfg[field],'effective':floor,'reason':f'thinking_mode {mode}: {why}'})
+            cfg[field]=floor
+    return out
 
 
 def thinking_payload(mode):
@@ -68,6 +86,7 @@ class Runner(ConcurrencyMixin, PrSmokeMixin):
         if cfg['context_cap'] is not None and not integer(cfg['context_cap'],1,1048576): raise ValueError('Invalid context cap')
         if not number(cfg['temperature'],0,2) or not integer(cfg['max_tokens'],1,32768) or not integer(cfg['timeout_s'],1,600) or not integer(cfg['max_calls'],1,10000) or not number(cfg['max_cost_usd'],0,100000): raise ValueError('Invalid numeric limits')
         if not integer(cfg['case_concurrency'],1,64): raise ValueError('case_concurrency must be an integer from 1 to 64')
+        cfg['limit_adjustments']=apply_thinking_floors(cfg)
         if not isinstance(cfg['allow_paid'],bool) or (cfg['tracks'] is not None and (not isinstance(cfg['tracks'],list) or any(not isinstance(x,str) for x in cfg['tracks']))): raise ValueError('Invalid tracks or consent')
         with self.s.connect() as c:
             models=[dict(x) for x in c.execute('select * from models where id in (%s)'%','.join('?'*len(cfg['model_ids'])),cfg['model_ids'])]
@@ -286,12 +305,12 @@ class Runner(ConcurrencyMixin, PrSmokeMixin):
                 if not tcalls: break
                 if not isinstance(tcalls,list) or len(tcalls)>16: raise ValueError('Invalid or excessive tool calls')
                 steps+=1
-                if steps>case.get('max_steps',1) and case.get('suite_version')!='1.4': raise RuntimeError('Step limit reached')
+                if steps>case.get('max_steps',1) and case.get('suite_version') not in V14_GENERATION: raise RuntimeError('Step limit reached')
                 replay=copy.deepcopy(choice); replay.pop('reasoning_content',None); replay.pop('reasoning',None); msgs.append(replay)
                 for tc in tcalls:
                     if len(events)>=case.get('max_steps',6):
                         error_context={'stage':'tool_action_limit','attempted_step':len(events)+1,'operation':(tc.get('function') or {}).get('name'),'raw_arguments':(tc.get('function') or {}).get('arguments'),'limit':case.get('max_steps',6)}
-                        if case.get('suite_version')=='1.4': raise ToolBudgetExhausted('Tool budget exhausted (runaway guard)')
+                        if case.get('suite_version') in V14_GENERATION: raise ToolBudgetExhausted('Tool budget exhausted (runaway guard)')
                         raise ValueError('Tool action limit reached')
                     fn=tc['function'];args=json.loads(fn['arguments'])
                     if not isinstance(args,dict): raise ValueError('Tool arguments must be object')

@@ -1,6 +1,7 @@
 """Read-only, evidence-grounded explanations for stored benchmark outcomes."""
 from collections import Counter
 import json
+from tasks import json_text_for_grading, answer_matches
 
 
 def _dupe_reject(pairs):
@@ -70,7 +71,9 @@ def analyze_result(result):
         expected = result['expected']['json']
         response = result.get('response')
         try:
-            parsed = json.loads(response, object_pairs_hook=_dupe_reject) if isinstance(response, str) else None
+            text, unwrapped = json_text_for_grading(response, result.get('suite_version'))
+            if unwrapped: limits.append('Suite 1.5 grading unwrapped one whole-response Markdown code fence before parsing.')
+            parsed = json.loads(text, object_pairs_hook=_dupe_reject) if isinstance(text, str) else None
         except (ValueError, TypeError):
             parsed = None
         if parsed is None:
@@ -86,8 +89,9 @@ def analyze_result(result):
         expected = (result.get('expected') or {}).get('answer', details.get('expected'))
         actual = result.get('response')
         if isinstance(expected, str) and isinstance(actual, str):
-            match = expected.strip() == actual.strip()
-            check('exact_match', 'pass' if match else 'fail', expected.strip(), actual.strip(), 'Literal trimmed string comparison.')
+            match, form = answer_matches(result.get('family'), actual, expected, result.get('suite_version'))
+            rule = 'Literal trimmed string comparison; suite 1.5 also accepts a leading "team" label.' if form == 'label_prefix' else 'Literal trimmed string comparison.'
+            check('exact_match', 'pass' if match else 'fail', expected.strip(), actual.strip(), rule)
             if passed: category, title, summary = 'passed', 'Case passed', 'The stored grader verdict is pass.'
             elif match: category, title, summary = 'harness_or_validation_error', 'Harness or validation error', 'The response matches, but the stored outcome is an error or failure.'
             else: category, title, summary = 'exact_match_failure', 'Exact-match failure', 'The trimmed response differs literally from the trimmed expected answer; this does not establish a reasoning error.'

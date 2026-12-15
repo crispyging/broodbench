@@ -64,3 +64,22 @@ def test_thinking_mode_options_and_payloads(tmp_path,monkeypatch):
             assert f'think {mode}' in run['name']
     bad=client.post('/api/runs',json=form_payload(thinking_mode='bogus'))
     assert bad.status_code==400
+
+
+def test_reasoning_run_raises_and_records_output_floor(tmp_path,monkeypatch):
+    client=_client(tmp_path,monkeypatch)
+    body=form_payload(suite='smoke',max_tokens=1024,timeout_s=120,max_calls=200,context_cap=32768,thinking_mode='xhigh')
+    response=client.post('/api/runs',json=body)
+    assert response.status_code==200,response.text
+    cfg=response.json()['config']
+    assert cfg['max_tokens']==8192 and cfg['timeout_s']==300
+    assert [(a['field'],a['requested'],a['effective']) for a in cfg['limit_adjustments']]==[('max_tokens',1024,8192),('timeout_s',120,300)]
+    assert cfg['context_plan']['headroom']==8192+1024
+
+
+def test_default_thinking_run_is_not_adjusted(tmp_path,monkeypatch):
+    client=_client(tmp_path,monkeypatch)
+    response=client.post('/api/runs',json=form_payload(suite='smoke',max_tokens=1024,timeout_s=120))
+    assert response.status_code==200,response.text
+    cfg=response.json()['config']
+    assert cfg['max_tokens']==1024 and cfg['timeout_s']==120 and cfg['limit_adjustments']==[]

@@ -11,7 +11,7 @@ def test_catalog_describes_all_real_families(tmp_path,monkeypatch):
     assert response.status_code==200
     body=response.json()
     assert set(body)=={'suite_version','families','methodology'}
-    assert body['suite_version']=='1.4'
+    assert body['suite_version']=='1.5'
     ids={f['id'] for f in body['families']}
     assert ids=={'exact-recall','correction-precedence','multi-hop','runtime-v-file','missing-evidence','log-root-cause','exact-identifiers','structured-json','injection-resistance','in-context-memory','agent-readback','bounded-recovery','protected-production'}
     assert all({'id','track','title','description','grading','limitations'}<=set(f) for f in body['families'])
