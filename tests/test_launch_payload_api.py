@@ -6,6 +6,11 @@ from fastapi.testclient import TestClient
 def _client(tmp_path,monkeypatch):
     monkeypatch.setenv('BROODBENCH_DATA',str(tmp_path))
     monkeypatch.setenv('BROODBENCH_ADMIN_TOKEN','fixture-launch')
+    # Neutralize the worker BEFORE app reload constructs Runner: patching the instance afterwards
+    # leaves an already-started thread executing the queued runs in the background, which loads
+    # the CPU and skews later timing-sensitive tests.
+    import runner
+    monkeypatch.setattr(runner.Runner,'_work',lambda self:None)
     import app
     app=importlib.reload(app)
     monkeypatch.setattr(app.runner,'_work',lambda:None)
